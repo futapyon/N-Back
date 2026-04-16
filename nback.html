@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>N-Back</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#1a1a2e">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="N-Back">
+    <link rel="apple-touch-icon" href="icon.svg">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background: #1a1a2e;
+            color: #e0e0e0;
+            min-height: 100vh;
+            min-height: 100dvh;
+            display: flex;
+            align-items: flex-start;
+            justify-content: center;
+            padding: 32px 16px;
+            padding-top: max(32px, env(safe-area-inset-top));
+            padding-bottom: max(16px, env(safe-area-inset-bottom));
+        }
+
+        .screen { display: none; width: 100%; max-width: 460px; }
+        .screen.active { display: block; }
+
+        h1 { font-size: 2.4rem; text-align: center; color: #7c83fd; letter-spacing: 0.05em; margin-bottom: 4px; }
+        .subtitle { text-align: center; color: #6060a0; font-size: 0.85rem; margin-bottom: 28px; }
+
+        .card { background: #16213e; border-radius: 14px; padding: 20px; margin-bottom: 14px; }
+        .card-label { font-size: 0.75rem; color: #6060a0; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 10px; }
+
+        .btn-group { display: flex; gap: 8px; }
+
+        button { cursor: pointer; border: none; border-radius: 8px; font-size: 0.95rem; font-weight: 600; transition: background 0.15s, transform 0.1s; }
+        button:active { transform: scale(0.97); }
+
+        .btn-option { flex: 1; padding: 10px 0; background: #0f3460; color: #8080b0; }
+        .btn-option.selected { background: #7c83fd; color: #fff; }
+        .btn-option:hover:not(.selected) { background: #1a4070; }
+
+        .btn-primary { width: 100%; padding: 14px; background: #7c83fd; color: #fff; font-size: 1rem; border-radius: 10px; margin-top: 6px; }
+        .btn-primary:hover { background: #6970e8; }
+
+        .btn-secondary { width: 100%; padding: 12px; background: transparent; color: #7c83fd; border: 1.5px solid #7c83fd; border-radius: 10px; margin-top: 8px; font-size: 0.95rem; }
+        .btn-secondary:hover { background: rgba(124,131,253,0.08); }
+
+        /* ── Game screen ── */
+        #game-meta { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; color: #6060a0; font-size: 0.85rem; }
+        #trial-badge { background: #16213e; padding: 4px 12px; border-radius: 20px; font-weight: 700; color: #7c83fd; }
+
+        #progress-bar-wrap { height: 4px; background: #0f1a30; border-radius: 2px; overflow: hidden; margin-bottom: 20px; }
+        #progress-bar { height: 100%; background: #7c83fd; width: 100%; }
+
+        /* 3×3 Grid */
+        #grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+        .cell { aspect-ratio: 1; background: #0f3460; border-radius: 10px; transition: background 0.08s; }
+        .cell.lit { background: #f5a623; box-shadow: 0 0 18px rgba(245,166,35,0.5); }
+
+        /* Audio indicator */
+        #audio-indicator { height: 90px; display: flex; align-items: center; justify-content: center; font-size: 3.5rem; margin-bottom: 16px; transition: opacity 0.1s; }
+        #audio-indicator.silent { opacity: 0; }
+
+        /* Warmup notice */
+        #warmup-msg { text-align: center; font-size: 0.8rem; color: #4a4a80; height: 18px; margin-bottom: 8px; overflow: hidden; }
+
+        /* Standard response buttons */
+        #response-area { display: flex; gap: 12px; }
+        .btn-response { flex: 1; padding: 18px 10px; background: #16213e; color: #8080b0; border-radius: 12px; font-size: 0.95rem; border: 2px solid #1a2a50; transition: background 0.12s, border-color 0.12s, color 0.12s; }
+        .btn-response:not(:disabled):hover { background: #1a2a50; color: #c0c0e0; }
+        .btn-response.pressed { background: rgba(74,222,128,0.15); border-color: #4ade80; color: #4ade80; }
+        .btn-response:disabled { opacity: 0.3; cursor: not-allowed; }
+
+        /* ── Arithmetic: number display ── */
+        #arith-display {
+            display: flex; align-items: center; justify-content: center;
+            gap: 20px; font-size: 4.5rem; font-weight: 800;
+            min-height: 100px; margin-bottom: 16px;
+        }
+        #arith-display .num { color: #7c83fd; }
+        #arith-display .op  { color: #3a3a70; }
+
+        #arith-prompt { text-align: center; color: #6060a0; font-size: 0.78rem; height: 20px; margin-bottom: 10px; overflow: hidden; }
+
+        /* ── Numpad ── */
+        #numpad { display: none; }
+
+        #numpad-display {
+            background: #0f1a30;
+            border-radius: 10px;
+            text-align: center;
+            font-size: 2.8rem;
+            font-weight: 800;
+            margin-bottom: 10px;
+            color: #7c83fd;
+            height: 80px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.2s, color 0.2s;
+            letter-spacing: 0.05em;
+            overflow: hidden;
+        }
+        #numpad-display.correct { background: rgba(74,222,128,0.15); color: #4ade80; }
+        #numpad-display.wrong   { background: rgba(255,107,107,0.15); color: #ff6b6b; }
+
+        #numpad-keys {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 8px;
+        }
+        .btn-nk {
+            padding: 18px 0;
+            background: #0f3460;
+            color: #c0c0e0;
+            border-radius: 10px;
+            font-size: 1.3rem;
+            font-weight: 700;
+        }
+        .btn-nk:hover:not(:disabled) { background: #1a4070; }
+        .btn-nk-del { color: #ff9898; font-size: 1.1rem; }
+        .btn-nk-ok  { background: #7c83fd; color: #fff; }
+        .btn-nk-ok:hover:not(:disabled) { background: #6970e8; }
+        .btn-nk:disabled { opacity: 0.3; cursor: not-allowed; }
+
+        /* ── Result screen ── */
+        .result-title { font-size: 1.3rem; font-weight: 700; margin-bottom: 18px; color: #c0c0e0; }
+        .score-row { display: flex; justify-content: space-between; align-items: center; padding: 13px 0; border-bottom: 1px solid #1e2d50; font-size: 0.95rem; }
+        .score-row:last-child { border-bottom: none; }
+        .score-label { color: #8080a0; }
+        .score-value { font-size: 1.4rem; font-weight: 800; color: #7c83fd; }
+        .score-sub   { color: #8080a0; font-size: 0.85rem; }
+
+        /* ── History screen ── */
+        #history-chart-wrap { position: relative; height: 220px; }
+        .history-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+        .history-table th { color: #6060a0; text-align: left; padding: 5px 8px; border-bottom: 1px solid #1e2d50; font-weight: 600; }
+        .history-table td { padding: 7px 8px; border-bottom: 1px solid #111828; color: #b0b0c8; }
+        #history-table-wrap { max-height: 260px; overflow-y: auto; }
+        .empty-msg { text-align: center; color: #4a4a80; padding: 32px 0; font-size: 0.9rem; }
+
+        .btn-danger { width: 100%; padding: 11px; background: transparent; color: #ff6b6b; border: 1.5px solid #ff6b6b; border-radius: 10px; margin-top: 8px; font-size: 0.9rem; }
+        .btn-danger:hover { background: rgba(255,107,107,0.08); }
+    </style>
+</head>
+<body>
+
+<!-- ── Setup ── -->
+<div id="setup-screen" class="screen active">
+    <h1>N-Back</h1>
+    <p class="subtitle">認知トレーニング</p>
+
+    <div class="card">
+        <div class="card-label">モード</div>
+        <div class="btn-group">
+            <button class="btn-option" data-mode="visual">視覚</button>
+            <button class="btn-option" data-mode="audio">聴覚</button>
+            <button class="btn-option" data-mode="dual">デュアル</button>
+            <button class="btn-option selected" data-mode="arith">算術</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-label">N の値</div>
+        <div class="btn-group">
+            <button class="btn-option" data-n="1">1</button>
+            <button class="btn-option selected" data-n="2">2</button>
+            <button class="btn-option" data-n="3">3</button>
+            <button class="btn-option" data-n="4">4</button>
+            <button class="btn-option" data-n="5">5</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-label">試行回数</div>
+        <div class="btn-group">
+            <button class="btn-option selected" data-trials="10">10</button>
+            <button class="btn-option" data-trials="15">15</button>
+            <button class="btn-option" data-trials="20">20</button>
+            <button class="btn-option" data-trials="30">30</button>
+            <button class="btn-option" data-trials="50">50</button>
+        </div>
+    </div>
+
+    <button class="btn-primary" id="start-btn">ゲームスタート</button>
+    <button class="btn-secondary" id="history-btn">📊 履歴を見る</button>
+</div>
+
+<!-- ── Game ── -->
+<div id="game-screen" class="screen">
+    <div id="game-meta">
+        <span id="n-label"></span>
+        <span id="trial-badge"></span>
+    </div>
+    <div id="progress-bar-wrap"><div id="progress-bar"></div></div>
+
+    <!-- Visual / Dual -->
+    <div id="grid">
+        <div class="cell" data-i="0"></div><div class="cell" data-i="1"></div><div class="cell" data-i="2"></div>
+        <div class="cell" data-i="3"></div><div class="cell" data-i="4"></div><div class="cell" data-i="5"></div>
+        <div class="cell" data-i="6"></div><div class="cell" data-i="7"></div><div class="cell" data-i="8"></div>
+    </div>
+
+    <!-- Audio / Dual -->
+    <div id="audio-indicator" class="silent">🔊</div>
+
+    <!-- Arithmetic: number pair -->
+    <div id="arith-display" style="display:none">
+        <span class="num" id="arith-a"></span>
+        <span class="op">+</span>
+        <span class="num" id="arith-b"></span>
+    </div>
+
+    <div id="warmup-msg"></div>
+    <div id="arith-prompt"></div>
+
+    <!-- Arithmetic: numpad -->
+    <div id="numpad">
+        <div id="numpad-display">—</div>
+        <div id="numpad-keys">
+            <button class="btn-nk" data-k="1">1</button>
+            <button class="btn-nk" data-k="2">2</button>
+            <button class="btn-nk" data-k="3">3</button>
+            <button class="btn-nk" data-k="4">4</button>
+            <button class="btn-nk" data-k="5">5</button>
+            <button class="btn-nk" data-k="6">6</button>
+            <button class="btn-nk" data-k="7">7</button>
+            <button class="btn-nk" data-k="8">8</button>
+            <button class="btn-nk" data-k="9">9</button>
+            <button class="btn-nk" data-k="0">0</button>
+        </div>
+    </div>
+
+    <!-- Standard response buttons -->
+    <div id="response-area">
+        <button class="btn-response" id="visual-btn" disabled>👁 視覚一致</button>
+        <button class="btn-response" id="audio-btn"  disabled>🔊 聴覚一致</button>
+    </div>
+</div>
+
+<!-- ── Result ── -->
+<div id="result-screen" class="screen">
+    <div class="card">
+        <div class="result-title">セッション結果</div>
+        <div id="result-details"></div>
+    </div>
+    <button class="btn-primary"   id="retry-btn">もう一度</button>
+    <button class="btn-secondary" id="to-setup-btn">設定に戻る</button>
+</div>
+
+<!-- ── History ── -->
+<div id="history-screen" class="screen">
+    <div class="card">
+        <div class="card-label">正答率の推移（%）</div>
+        <div id="history-chart-wrap"><canvas id="history-chart"></canvas></div>
+    </div>
+    <div class="card">
+        <div class="card-label">セッション一覧</div>
+        <div id="history-table-wrap">
+            <table class="history-table">
+                <thead>
+                    <tr><th>日時</th><th>モード</th><th>N</th><th>視覚/算術</th><th>聴覚</th></tr>
+                </thead>
+                <tbody id="history-tbody"></tbody>
+            </table>
+        </div>
+    </div>
+    <button class="btn-secondary" id="back-btn">← 戻る</button>
+    <button class="btn-danger"    id="clear-btn">履歴を削除</button>
+</div>
+
+<script>
+// ── Service Worker ─────────────────────────────────────────
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js');
+}
+
+// ── Constants ──────────────────────────────────────────────
+const LETTERS  = ['C', 'H', 'K', 'L', 'Q', 'R', 'S', 'T'];
+const TRIAL_MS = 3000;
+const ARITH_MS     = 4000;
+const STIMULUS_MS  = 500;
+const MATCH_RATE   = 0.35;
+const STORAGE_KEY  = 'nback_history';
+
+// ── State ──────────────────────────────────────────────────
+let mode        = 'arith';
+let nVal        = 2;
+let totalTrials = 10;
+let trials      = [];
+let trialIdx  = 0;
+let pressed   = { visual: false, audio: false };
+let numInput  = '';          // current numpad input string
+let trialTimer, stimTimer;
+let chartInst = null;
+
+// ── DOM ────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const screens = { setup: $('setup-screen'), game: $('game-screen'), result: $('result-screen'), history: $('history-screen') };
+
+function showScreen(name) {
+    Object.values(screens).forEach(s => s.classList.remove('active'));
+    screens[name].classList.add('active');
+}
+
+// ── Setup UI ───────────────────────────────────────────────
+document.querySelectorAll('[data-mode]').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-mode]').forEach(b => b.classList.remove('selected'));
+    btn.classList.add('selected');
+    mode = btn.dataset.mode;
+}));
+document.querySelectorAll('[data-n]').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-n]').forEach(b => b.classList.remove('selected'));
+    btn.classList.add('selected');
+    nVal = +btn.dataset.n;
+}));
+document.querySelectorAll('[data-trials]').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-trials]').forEach(b => b.classList.remove('selected'));
+    btn.classList.add('selected');
+    totalTrials = +btn.dataset.trials;
+}));
+
+$('start-btn').addEventListener('click',    startGame);
+$('retry-btn').addEventListener('click',    startGame);
+$('to-setup-btn').addEventListener('click', () => showScreen('setup'));
+$('history-btn').addEventListener('click',  showHistory);
+$('back-btn').addEventListener('click',     () => showScreen('setup'));
+$('clear-btn').addEventListener('click',    clearHistory);
+$('visual-btn').addEventListener('click',   () => registerResponse('visual'));
+$('audio-btn').addEventListener('click',    () => registerResponse('audio'));
+
+// Numpad button events
+document.querySelectorAll('.btn-nk').forEach(btn =>
+    btn.addEventListener('click', () => handleNumpadKey(btn.dataset.k))
+);
+
+// Physical keyboard support for arithmetic mode
+document.addEventListener('keydown', e => {
+    if (mode !== 'arith') return;
+    if (e.key >= '0' && e.key <= '9') handleNumpadKey(e.key);
+    else if (e.key === 'Backspace')   handleNumpadKey('del');
+    else if (e.key === 'Enter')       handleNumpadKey('ok');
+});
+
+// ── Trial generation ───────────────────────────────────────
+function generateTrials() {
+    if (mode === 'arith') return generateArithTrials();
+
+    const vArr = [], aArr = [];
+    for (let i = 0; i < nVal; i++) { vArr.push(rand9()); aArr.push(randLetter()); }
+    for (let i = nVal; i < totalTrials; i++) {
+        const vm = Math.random() < MATCH_RATE, am = Math.random() < MATCH_RATE;
+        vArr.push(vm ? vArr[i-nVal] : diffFrom(rand9,      vArr[i-nVal]));
+        aArr.push(am ? aArr[i-nVal] : diffFrom(randLetter, aArr[i-nVal]));
+    }
+    return vArr.map((vp, i) => ({
+        vPos: vp, aLetter: aArr[i],
+        vMatch: i >= nVal && vp === vArr[i-nVal],
+        aMatch: i >= nVal && aArr[i] === aArr[i-nVal],
+    }));
+}
+
+function generateArithTrials() {
+    const pairs = Array.from({ length: totalTrials }, () => {
+        const a = Math.floor(Math.random() * 9) + 1;
+        const b = Math.floor(Math.random() * 9) + 1;
+        return { a, b, sum: a + b };
+    });
+    return pairs.map((p, i) => ({
+        a: p.a, b: p.b, sum: p.sum,
+        expectedSum: i >= nVal ? pairs[i - nVal].sum % 10 : null,
+    }));
+}
+
+function rand9()      { return Math.floor(Math.random() * 9); }
+function randLetter() { return LETTERS[Math.floor(Math.random() * LETTERS.length)]; }
+function diffFrom(fn, exclude) { let v; do { v = fn(); } while (v === exclude); return v; }
+
+// ── Game flow ──────────────────────────────────────────────
+function modeLabel() {
+    return { visual: '視覚', audio: '聴覚', dual: 'デュアル', arith: '算術' }[mode];
+}
+
+function startGame() {
+    trials   = generateTrials();
+    trialIdx = 0;
+    pressed  = { visual: false, audio: false };
+
+    const isArith = mode === 'arith';
+    $('grid').style.display            = (!isArith && mode !== 'audio')  ? 'grid'  : 'none';
+    $('audio-indicator').style.display = (!isArith && mode !== 'visual') ? 'flex'  : 'none';
+    $('arith-display').style.display   = isArith ? 'flex'  : 'none';
+    $('arith-prompt').style.display    = isArith ? 'block' : 'none';
+    $('numpad').style.display          = isArith ? 'block' : 'none';
+    $('response-area').style.display   = isArith ? 'none'  : 'flex';
+
+    if (!isArith) {
+        $('visual-btn').style.display = mode !== 'audio'  ? '' : 'none';
+        $('audio-btn').style.display  = mode !== 'visual' ? '' : 'none';
+    }
+
+    $('n-label').textContent = `${nVal}-Back  ·  ${modeLabel()}`;
+    showScreen('game');
+    runTrial();
+}
+
+function runTrial() {
+    const t          = trials[trialIdx];
+    const isResponse = trialIdx >= nVal;
+    const ms         = mode === 'arith' ? ARITH_MS : TRIAL_MS;
+
+    $('trial-badge').textContent = `${trialIdx + 1} / ${totalTrials}`;
+    $('warmup-msg').textContent  = isResponse ? '' : `あと ${nVal - trialIdx} 試行でスタート`;
+
+    if (mode === 'arith') {
+        $('progress-bar').style.transition = 'none';
+        $('progress-bar').style.width = '100%';
+        runArithTrial(t, isResponse);
+    } else {
+        animateProgressBar(TRIAL_MS);
+        runStandardTrial(t, isResponse);
+    }
+}
+
+// ── Standard (visual / audio / dual) ──────────────────────
+function runStandardTrial(t, isResponse) {
+    const ms = TRIAL_MS;
+    const vBtn = $('visual-btn'), aBtn = $('audio-btn');
+    vBtn.classList.remove('pressed'); aBtn.classList.remove('pressed');
+    pressed = { visual: false, audio: false };
+    vBtn.disabled = !isResponse || mode === 'audio';
+    aBtn.disabled = !isResponse || mode === 'visual';
+
+    if (mode !== 'audio')  lightCell(t.vPos);
+    if (mode !== 'visual') { speak(t.aLetter); $('audio-indicator').classList.remove('silent'); }
+
+    stimTimer = setTimeout(() => {
+        clearGrid();
+        $('audio-indicator').classList.add('silent');
+    }, STIMULUS_MS);
+
+    trialTimer = setTimeout(() => {
+        vBtn.disabled = aBtn.disabled = true;
+        advance();
+    }, ms);
+}
+
+function registerResponse(type) {
+    if (pressed[type]) return;
+    pressed[type] = true;
+    const btn = type === 'visual' ? $('visual-btn') : $('audio-btn');
+    btn.classList.add('pressed');
+    btn.disabled = true;
+    trials[trialIdx]['resp_' + type] = true;
+}
+
+// ── Arithmetic ─────────────────────────────────────────────
+function runArithTrial(t, isResponse) {
+    $('arith-a').textContent = t.a;
+    $('arith-b').textContent = t.b;
+
+    resetNumpad();
+
+    if (isResponse) {
+        $('arith-prompt').textContent = `${nVal}回前の合計の下1桁は？`;
+        setNumpadDisabled(false);
+    } else {
+        $('arith-prompt').textContent = `覚えてください`;
+        setNumpadDisabled(true);
+        // Warmup trials auto-advance after 2s
+        trialTimer = setTimeout(advance, 2000);
+    }
+}
+
+// ── Numpad ─────────────────────────────────────────────────
+function resetNumpad() {
+    numInput = '';
+    const disp = $('numpad-display');
+    disp.textContent = '—';
+    disp.className = '';
+}
+
+function setNumpadDisabled(disabled) {
+    document.querySelectorAll('.btn-nk').forEach(b => b.disabled = disabled);
+}
+
+function handleNumpadKey(key) {
+    if (trialIdx < nVal) return;
+    if (trials[trialIdx].arithAnswer !== undefined) return;
+    if (key === 'del' || key === 'ok') return;
+    // Single digit press = immediate confirm
+    submitArithAnswer(+key);
+}
+
+function submitArithAnswer(val) {
+    clearTimeout(trialTimer);
+    trials[trialIdx].arithAnswer = val;
+    advance();
+}
+
+function showNumpadFeedback(answer, expected) {
+    const disp = $('numpad-display');
+    if (answer === null) {
+        // Timed out
+        disp.textContent = `— → ${expected}`;
+        disp.classList.add('wrong');
+    } else if (answer === expected) {
+        disp.textContent = `✓  ${answer}`;
+        disp.classList.add('correct');
+    } else {
+        disp.textContent = `${answer}  →  ${expected}`;
+        disp.classList.add('wrong');
+    }
+}
+
+function advance() {
+    trialIdx++;
+    if (trialIdx < totalTrials) runTrial();
+    else endSession();
+}
+
+// ── Helpers ────────────────────────────────────────────────
+function animateProgressBar(ms) {
+    const bar = $('progress-bar');
+    bar.style.transition = 'none';
+    bar.style.width = '100%';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        bar.style.transition = `width ${ms}ms linear`;
+        bar.style.width = '0%';
+    }));
+}
+
+function lightCell(i) {
+    clearGrid();
+    document.querySelector(`.cell[data-i="${i}"]`).classList.add('lit');
+}
+function clearGrid() { document.querySelectorAll('.cell').forEach(c => c.classList.remove('lit')); }
+
+function speak(letter) {
+    if (!window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(letter);
+    u.lang = 'en-US'; u.rate = 0.9;
+    window.speechSynthesis.speak(u);
+}
+
+// ── Score calculation ──────────────────────────────────────
+function calcScores() {
+    let vHits = 0, vPoss = 0, aHits = 0, aPoss = 0, arHits = 0, arPoss = 0;
+    for (let i = nVal; i < totalTrials; i++) {
+        const t = trials[i];
+        if (mode === 'arith') {
+            arPoss++;
+            if (t.arithAnswer === t.expectedSum) arHits++;
+        } else {
+            if (mode !== 'audio')  { if (t.vMatch) { vPoss++; if (t.resp_visual) vHits++; } }
+            if (mode !== 'visual') { if (t.aMatch) { aPoss++; if (t.resp_audio)  aHits++; } }
+        }
+    }
+    return { vHits, vPoss, aHits, aPoss, arHits, arPoss };
+}
+
+function endSession() {
+    clearTimeout(trialTimer); clearTimeout(stimTimer); clearGrid();
+    const sc = calcScores();
+    let html = '';
+
+    if (mode === 'arith') {
+        const pct = sc.arPoss > 0 ? Math.round(sc.arHits / sc.arPoss * 100) : '—';
+        html += scoreRow('🔢 算術', sc.arHits, sc.arPoss, pct);
+    } else {
+        if (mode !== 'audio') {
+            const pct = sc.vPoss > 0 ? Math.round(sc.vHits / sc.vPoss * 100) : '—';
+            html += scoreRow('👁 視覚', sc.vHits, sc.vPoss, pct);
+        }
+        if (mode !== 'visual') {
+            const pct = sc.aPoss > 0 ? Math.round(sc.aHits / sc.aPoss * 100) : '—';
+            html += scoreRow('🔊 聴覚', sc.aHits, sc.aPoss, pct);
+        }
+    }
+    html += `<div class="score-row"><span class="score-label">モード</span><span class="score-sub">${modeLabel()} / ${nVal}-Back</span></div>`;
+
+    $('result-details').innerHTML = html;
+    saveSession(sc);
+    showScreen('result');
+}
+
+function scoreRow(label, hits, poss, pct) {
+    return `<div class="score-row">
+        <span class="score-label">${label}</span>
+        <div style="text-align:right">
+            <div class="score-value">${hits}<span style="font-size:1rem;color:#6060a0"> / ${poss}</span></div>
+            <div class="score-sub">${pct}%</div>
+        </div>
+    </div>`;
+}
+
+// ── Local storage ──────────────────────────────────────────
+function getHistory() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch { return []; }
+}
+function saveSession(sc) {
+    const hist = getHistory();
+    hist.push({ date: new Date().toISOString(), mode, n: nVal, ...sc });
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(hist));
+}
+function clearHistory() {
+    if (!confirm('履歴をすべて削除しますか？')) return;
+    localStorage.removeItem(STORAGE_KEY);
+    showHistory();
+}
+
+// ── History view ───────────────────────────────────────────
+function showHistory() {
+    showScreen('history');
+    const hist = getHistory();
+    renderTable(hist);
+    renderChart(hist);
+}
+
+function renderTable(hist) {
+    const tbody = $('history-tbody');
+    if (hist.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5"><div class="empty-msg">まだデータがありません</div></td></tr>`;
+        return;
+    }
+    const mLabel = { visual: '視覚', audio: '聴覚', dual: 'デュアル', arith: '算術' };
+    tbody.innerHTML = hist.slice().reverse().map(s => {
+        const d  = new Date(s.date);
+        const ds = `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`;
+        let col1 = '—', col2 = '—';
+        if (s.mode === 'arith') { col1 = `${s.arHits}/${s.arPoss}`; }
+        else {
+            if (s.mode !== 'audio')  col1 = `${s.vHits}/${s.vPoss}`;
+            if (s.mode !== 'visual') col2 = `${s.aHits}/${s.aPoss}`;
+        }
+        return `<tr><td>${ds}</td><td>${mLabel[s.mode] || s.mode}</td><td>${s.n}</td><td>${col1}</td><td>${col2}</td></tr>`;
+    }).join('');
+}
+
+function renderChart(hist) {
+    const ctx = $('history-chart').getContext('2d');
+    if (chartInst) { chartInst.destroy(); chartInst = null; }
+    if (hist.length === 0) return;
+
+    const labels  = hist.map((_, i) => `#${i + 1}`);
+    const rate    = (h, p) => p > 0 ? Math.round(h / p * 100) : null;
+    const datasets = [];
+
+    if (hist.some(s => s.mode !== 'audio' && s.mode !== 'arith' && s.vPoss > 0)) {
+        datasets.push({
+            label: '視覚',
+            data: hist.map(s => (s.mode !== 'audio' && s.mode !== 'arith') ? rate(s.vHits, s.vPoss) : null),
+            borderColor: '#f5a623', backgroundColor: 'rgba(245,166,35,0.08)',
+            tension: 0.35, spanGaps: true, pointRadius: 5, pointHoverRadius: 7,
+        });
+    }
+    if (hist.some(s => s.mode !== 'visual' && s.mode !== 'arith' && s.aPoss > 0)) {
+        datasets.push({
+            label: '聴覚',
+            data: hist.map(s => (s.mode !== 'visual' && s.mode !== 'arith') ? rate(s.aHits, s.aPoss) : null),
+            borderColor: '#7c83fd', backgroundColor: 'rgba(124,131,253,0.08)',
+            tension: 0.35, spanGaps: true, pointRadius: 5, pointHoverRadius: 7,
+        });
+    }
+    if (hist.some(s => s.mode === 'arith' && s.arPoss > 0)) {
+        datasets.push({
+            label: '算術',
+            data: hist.map(s => s.mode === 'arith' ? rate(s.arHits, s.arPoss) : null),
+            borderColor: '#4ade80', backgroundColor: 'rgba(74,222,128,0.08)',
+            tension: 0.35, spanGaps: true, pointRadius: 5, pointHoverRadius: 7,
+        });
+    }
+
+    chartInst = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            scales: {
+                y: { min: 0, max: 100, ticks: { color: '#6060a0', callback: v => v + '%', stepSize: 25 }, grid: { color: '#1a2540' } },
+                x: { ticks: { color: '#6060a0' }, grid: { color: '#1a2540' } },
+            },
+            plugins: {
+                legend: { labels: { color: '#a0a0c0', boxWidth: 12, padding: 16 } },
+                tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${c.parsed.y}%` } },
+            },
+        },
+    });
+}
+</script>
+</body>
+</html>
